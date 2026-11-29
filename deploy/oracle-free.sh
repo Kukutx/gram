@@ -19,7 +19,10 @@ RAW="https://raw.githubusercontent.com/Kukutx/gram/$REF/deploy"
 OCPUS="${GRAM_OCPUS:-2}"
 MEMORY_GB="${GRAM_MEMORY_GB:-12}"
 KEY="$HOME/.ssh/gram_oci"
-BUCKET=gram-backups
+# Private buckets: backups (the server uploads to it through a write-only link) and, separately,
+# the SSH key (nothing but this Cloud Shell user can write there). Named after the VM, so a
+# second bot in the same account gets its own; the default VM keeps the original names.
+if [[ "$VM" == gram-bot ]]; then BUCKET=gram-backups KEY_BUCKET=gram-keys; else BUCKET="$VM-backups" KEY_BUCKET="$VM-keys"; fi
 
 say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
@@ -160,31 +163,38 @@ fi
 
 # ── 4. Always Free server ──────────────────────────────────────────────────────
 say '4/6 免费服务器'
-# A private bucket (Always Free Object Storage) keeps what must outlive the server and this
+# Private buckets (Always Free Object Storage) keep what must outlive the server and this
 # Cloud Shell: the daily database backups and a copy of the server's SSH key.
 NS="$(oci os ns get -c "$TENANCY" 2>/dev/null | json 'print(d["data"])' 2>/dev/null || true)"
 if [[ -n "$NS" ]]; then
-  oci os bucket get -ns "$NS" -bn "$BUCKET" >/dev/null 2>&1 ||
-    oci os bucket create -ns "$NS" -c "$TENANCY" --name "$BUCKET" >/dev/null 2>&1 || true
+  for bucket in "$BUCKET" "$KEY_BUCKET"; do
+    oci os bucket get -ns "$NS" -bn "$bucket" >/dev/null 2>&1 ||
+      oci os bucket create -ns "$NS" -c "$TENANCY" --name "$bucket" >/dev/null 2>&1 || true
+  done
 fi
 # Cloud Shell deletes a home directory (and this key with it) after months without use; the
 # copy in the bucket lets a later run still reach the server instead of needing a new one.
 mkdir -p "$HOME/.ssh"
 if [[ ! -f "$KEY" && -n "$NS" ]]; then
-  if oci os object get -ns "$NS" -bn "$BUCKET" --name ssh/gram_oci --file "$KEY" >/dev/null 2>&1 &&
-    oci os object get -ns "$NS" -bn "$BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" >/dev/null 2>&1; then
+  if oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY" >/dev/null 2>&1 &&
+    oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" >/dev/null 2>&1; then
     chmod 600 "$KEY"
     echo '已从存储桶取回服务器钥匙。'
   else
     rm -f "$KEY" "$KEY.pub"
+    # A new key would not open the existing server, so only make one when none is stored.
+    if oci os object head -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci >/dev/null 2>&1 ||
+      oci os object head -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub >/dev/null 2>&1; then
+      die '存储桶里有服务器钥匙，但这次没能取回。请稍后重新运行这条命令。'
+    fi
   fi
 fi
 # Oracle Cloud Shell runs in FIPS mode, which rejects ed25519 keys; RSA works everywhere.
 [[ -f "$KEY" && -f "$KEY.pub" ]] || { rm -f "$KEY" "$KEY.pub" &&
   ssh-keygen -q -t rsa -b 4096 -N '' -C gram -f "$KEY"; }
 if [[ -n "$NS" ]]; then
-  oci os object put -ns "$NS" -bn "$BUCKET" --name ssh/gram_oci --file "$KEY" --no-overwrite >/dev/null 2>&1 || true
-  oci os object put -ns "$NS" -bn "$BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" --no-overwrite >/dev/null 2>&1 || true
+  oci os object put -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY" --no-overwrite >/dev/null 2>&1 || true
+  oci os object put -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" --no-overwrite >/dev/null 2>&1 || true
 fi
 latest_ubuntu() { # latest_ubuntu SHAPE: newest Ubuntu 24.04 image for that shape (Arm or x86)
   oci compute image list -c "$TENANCY" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 \
@@ -287,7 +297,7 @@ if ! ssh_vm 'sudo grep -q "^BACKUP_UPLOAD_URL=" /opt/gram/.env' 2>/dev/null; the
       json 'p=d["data"]; print(p.get("full-path") or "https://objectstorage.'"${OCI_CLI_REGION:-${OCI_REGION:-}}"'.oraclecloud.com"+p["access-uri"])' 2>/dev/null || true)"
     if [[ "$UPLOAD" == https://* ]]; then
       SETTINGS+="BACKUP_UPLOAD_URL=$UPLOAD\n"
-      echo '每日备份会另外保存一份到 Oracle 存储桶 gram-backups。'
+      echo "每日备份会另外保存一份到 Oracle 存储桶 $BUCKET。"
     fi
   fi
 fi

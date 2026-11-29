@@ -53,9 +53,9 @@ Oracle Cloud 的 Always Free 资源不限期免费，公网 IP 不另收费。�
 
 - **没有空闲机器**：Oracle 热门区域常提示 "Out of host capacity"。过一两个小时再运行同一条命令即可。
 - **闲置回收**：Oracle 可能回收 7 天内 CPU、网络、内存使用率都低于 20% 的免费机器（免费试用账号；升级为 Pay As You Go 的账号不回收），客服机器人通常就是这种状态。所以脚本会建一个私有存储桶 `gram-backups`（Always Free 对象存储，20 GB），每天的备份除了留在服务器上，还会上传一份（按日期命名 `gram-day-01` … `gram-day-31`，滚动保留一个月）。机器被回收或删除后，重新运行脚本即可：新机器在第一次启动前会自动恢复存储桶里最新的一份备份。想彻底避免回收，可以把账号升级为 Pay As You Go：Always Free 资源升级后照样免费，但账号从此可以产生费用，个人试用一般不必升级。
-- **从存储桶恢复**：新服务器自动恢复（只恢复到空数据库，已有数据的服务器不会被覆盖）。要在现有服务器上恢复某一天的备份：在控制台 Storage → Buckets → `gram-backups` 下载 `gram-day-XX.sql.gz`，上传到服务器（Cloud Shell 里 `scp -i ~/.ssh/gram_oci 文件 ubuntu@服务器IP:`），然后在服务器上运行 `cd /opt/gram && sudo bash -c '. deploy/lib.sh && restore_database ~ubuntu/gram-day-XX.sql.gz && bash deploy/up.sh'`。
+- **从存储桶恢复**：新服务器自动恢复（只恢复到空数据库，已有数据的服务器不会被覆盖）。恢复的内容就是服务器自己上传的备份，所以服务器如果曾被入侵，备份也不可信，这时应换 Token 并从更早的备份手动恢复。要在现有服务器上恢复某一天的备份：在控制台 Storage → Buckets → `gram-backups` 下载 `gram-day-XX.sql.gz`，上传到服务器（Cloud Shell 里 `scp -i ~/.ssh/gram_oci 文件 ubuntu@服务器IP:`），然后在服务器上运行 `cd /opt/gram && sudo bash -c '. deploy/lib.sh && restore_database ~ubuntu/gram-day-XX.sql.gz && bash deploy/up.sh'`。
 - **两个项目共用免费额度**：A1 一共 2 核 12 GB，可以拆成两台。给这个机器人用一半：`GRAM_OCPUS=1 GRAM_MEMORY_GB=6 bash <(curl -fsSL …/oracle-free.sh)`，另一半留给别的项目。
-- **钥匙**：SSH 钥匙保存在主区域 Cloud Shell 的 `~/.ssh/gram_oci`，并在存储桶 `gram-backups` 的 `ssh/` 下另存一份。Cloud Shell 六个月不用会通知、再过 60 天清空主目录；之后再运行脚本，会先从存储桶取回钥匙。万一还是连不上服务器，在控制台终止 `gram-bot` 再运行脚本：新服务器会恢复最近一次的每日备份。
+- **钥匙**：SSH 钥匙保存在主区域 Cloud Shell 的 `~/.ssh/gram_oci`，并在另一个私有存储桶 `gram-keys` 里另存一份（备份用的只写链接碰不到它）。Cloud Shell 六个月不用会通知、再过 60 天清空主目录；之后再运行脚本，会先从存储桶取回钥匙。万一还是连不上服务器，在控制台终止 `gram-bot` 再运行脚本：新服务器会恢复最近一次的每日备份。
 - 2026 年 6 月起 A1 免费额度为 2 核、12 GB；`GRAM_OCPUS` / `GRAM_MEMORY_GB` 调大会超出免费额度。
 
 ## GCP 免费服务器一键部署

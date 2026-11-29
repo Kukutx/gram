@@ -201,18 +201,23 @@ suite('one-command install scripts', () => {
     expect(save).toBeGreaterThan(up.indexOf('compose stop bot worker'));
     expect(save).toBeLessThan(up.indexOf("echo '==> Starting database, migrations, bot and worker'"));
     const install = read('server-install.sh');
-    expect(install).toMatch(/if database_is_empty; then\n\s+restore_database "\$RESTORE"/);
+    expect(install).toMatch(/if \[\[ "\$tables" == 0 \]\]; then\n\s+restore_database "\$RESTORE"/);
+    // A database that cannot be read is neither empty nor full: stop and keep the backup.
+    expect(install).toMatch(/else\n.*Could not read the database[^\n]*\n\s+exit 1/);
     expect(install.indexOf('restore_database')).toBeLessThan(install.indexOf('bash deploy/up.sh'));
-    expect(read('lib.sh')).toContain(`== 0 ]]`);
+    expect(up.indexOf('compose up -d --wait postgres')).toBeLessThan(up.indexOf('applied_migrations'));
   });
 
   it('keeps the SSH key and the newest backup reachable from a new Cloud Shell or server', () => {
     const script = read('oracle-free.sh');
     // The key is fetched from the bucket before a new one would be generated, then kept there.
-    const fetch = script.indexOf('--name ssh/gram_oci --file "$KEY"');
+    const fetch = script.indexOf('-bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY"');
     expect(fetch).toBeGreaterThan(0);
     expect(fetch).toBeLessThan(script.indexOf('ssh-keygen -q'));
-    expect(script).toMatch(/--name ssh\/gram_oci --file "\$KEY" --no-overwrite/);
+    expect(script).toMatch(/-bn "\$KEY_BUCKET" --name ssh\/gram_oci --file "\$KEY" --no-overwrite/);
+    // The write-only backup link is for the backup bucket only, never the key bucket.
+    expect(script).toMatch(/preauth-request create -ns "\$NS" -bn "\$BUCKET"/);
+    expect(script).not.toMatch(/preauth-request create[^\n]*KEY_BUCKET/);
     // Only a server without the bot installed gets the newest daily backup.
     expect(script).toContain(`! ssh_vm 'sudo test -f /opt/gram/.env'`);
     expect(script).toContain('--prefix gram-day-');

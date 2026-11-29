@@ -37,9 +37,13 @@ applied_migrations() {
   db_query 'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'
 }
 
-# database_is_empty: true only when the bundled database answers and has no tables at all.
-database_is_empty() {
-  [[ "$(db_query "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" == 0 ]]
+# database_tables: how many tables the bundled database has (0 when new); empty when it cannot
+# be read, which callers must not mistake for either answer.
+database_tables() {
+  local count
+  count="$(db_query "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")"
+  [[ "$count" =~ ^[0-9]+$ ]] && printf '%s' "$count"
+  return 0
 }
 
 # dump_database FILE: a gzipped plain SQL dump of the bundled database, written atomically.

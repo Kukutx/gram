@@ -135,13 +135,17 @@ if [[ -f "$RESTORE" ]]; then
   say 'Database: restoring the latest backup'
   . deploy/lib.sh
   compose up -d --wait postgres
-  if database_is_empty; then
+  tables="$(database_tables)"
+  if [[ "$tables" == 0 ]]; then
     restore_database "$RESTORE"
     echo 'Restored: tickets and messages are back as of that backup.'
-  else
+  elif [[ -n "$tables" ]]; then
     echo 'This database already has data; the backup was not applied.'
+  else
+    echo "Could not read the database, so the backup was not applied yet; run this again (it is kept in $RESTORE)." >&2
+    exit 1
   fi
-  rm -f "$RESTORE"
+  rm -f "$RESTORE" # only once it is applied or not needed
 fi
 
 say 'Building and starting (the first build on a small server takes 10-20 minutes)'

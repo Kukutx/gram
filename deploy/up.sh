@@ -32,7 +32,11 @@ compose build
 # bot and worker (Telegram keeps new messages meanwhile), then dump. deploy/auto-update.sh
 # puts this copy back when the update fails. Skipped for a new or an external database.
 if [[ -z "$(value EXTERNAL_DATABASE_URL)" ]]; then
-  applied="$(applied_migrations)" pending=''
+  compose up -d --wait postgres
+  tables="$(database_tables)"
+  [[ -n "$tables" ]] || { echo 'Could not read the database, so nothing was changed.' >&2; exit 1; }
+  applied='' pending=''
+  [[ "$tables" == 0 ]] || applied="$(applied_migrations)"
   for dir in prisma/migrations/*/; do
     name="$(basename "$dir")"
     grep -qxF "$name" <<<"$applied" || pending+=" $name"
