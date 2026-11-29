@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 [[ -f .env ]] || { echo 'Missing .env: cp .env.example .env and fill it in.' >&2; exit 1; }
-compose() { docker compose --env-file .env -f deploy/compose.yaml "$@"; }
-value() { grep -E "^$1=" .env | tail -n1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//'; }
+. deploy/lib.sh # compose, env_value and the database helpers
+value() { env_value "$1"; }
 
 mode="$(value BOT_MODE)"; mode="${mode:-polling}"
 [[ -n "$(value BOT_TOKEN)" ]] || { echo 'Set BOT_TOKEN in .env.' >&2; exit 1; }
@@ -27,6 +27,28 @@ export GRAM_IMAGE_TAG="${GRAM_IMAGE_TAG:-$(git rev-parse --short HEAD 2>/dev/nul
 export GRAM_VERSION="${GRAM_VERSION:-$(git log -1 --format='%h %cs' 2>/dev/null || echo "$GRAM_IMAGE_TAG")}"
 echo "==> Building images ($GRAM_IMAGE_TAG)"
 compose build
+# Going back to the old image cannot undo a migration (and a failed one blocks every later
+# start), so save the database exactly as the running version left it before migrating: stop
+# bot and worker (Telegram keeps new messages meanwhile), then dump. deploy/auto-update.sh
+# puts this copy back when the update fails. Skipped for a new or an external database.
+if [[ -z "$(value EXTERNAL_DATABASE_URL)" ]]; then
+  applied="$(applied_migrations)" pending=''
+  for dir in prisma/migrations/*/; do
+    name="$(basename "$dir")"
+    grep -qxF "$name" <<<"$applied" || pending+=" $name"
+  done
+  if [[ -n "$applied" && -n "$pending" ]]; then
+    echo "==> New database migrations:$pending; saving the database first"
+    compose stop bot worker
+    if ! dump_database deploy/backups/pre-update.sql.gz; then
+      compose start bot worker || true
+      echo 'Could not save the database, so nothing was changed.' >&2
+      exit 1
+    fi
+    git rev-parse HEAD > deploy/backups/pre-update.commit 2>/dev/null || echo local > deploy/backups/pre-update.commit
+  fi
+fi
+
 echo '==> Starting database, migrations, bot and worker'
 compose "${profiles[@]}" up -d --wait --remove-orphans
 

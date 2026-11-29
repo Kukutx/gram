@@ -23,3 +23,40 @@ notify_admins() {
         -o /dev/null 2>/dev/null || true
   done
 }
+
+# compose ARGS...: docker compose for the production stack (bundled PostgreSQL, bot, worker).
+compose() { docker compose --env-file .env -f deploy/compose.yaml "$@"; }
+
+# db_query SQL: run one query on the bundled database, one value per line; empty when it cannot.
+db_query() {
+  compose exec -T postgres psql -U bot -d grammy_bot -XAtq -c "$1" 2>/dev/null || true
+}
+
+# applied_migrations: names of the migrations the bundled database has applied (empty if none).
+applied_migrations() {
+  db_query 'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'
+}
+
+# database_is_empty: true only when the bundled database answers and has no tables at all.
+database_is_empty() {
+  [[ "$(db_query "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" == 0 ]]
+}
+
+# dump_database FILE: a gzipped plain SQL dump of the bundled database, written atomically.
+dump_database() {
+  mkdir -p "$(dirname "$1")"
+  compose exec -T postgres pg_dump -U bot -d grammy_bot --no-owner --clean --if-exists |
+    gzip > "$1.partial" && mv "$1.partial" "$1"
+}
+
+# restore_database FILE: replace the bundled database with a dump_database file. The bot and
+# worker are stopped first (Telegram keeps new messages until they start again) and stay stopped;
+# the caller starts them. It runs as one transaction, so a failed restore changes nothing.
+restore_database() {
+  gzip -t "$1" || return 1
+  compose stop bot worker >/dev/null 2>&1 || true
+  compose up -d --wait postgres >/dev/null 2>&1 || return 1
+  { echo 'SET client_min_messages = warning; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+    gunzip -c "$1"; } |
+    compose exec -T postgres psql -U bot -d grammy_bot -X -q -v ON_ERROR_STOP=1 --single-transaction >/dev/null
+}

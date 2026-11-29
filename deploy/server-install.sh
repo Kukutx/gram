@@ -5,7 +5,8 @@
 #
 # Safe to re-run: it pulls the latest code and redeploys. Settings live in /opt/gram/.env.
 # It also schedules deploy/auto-update.sh, so the server keeps itself current afterwards.
-# Values in /etc/gram/env.install (written by deploy/gcp-free.sh) are merged into .env once.
+# Values in /etc/gram/env.install (written by deploy/gcp-free.sh) are merged into .env once,
+# and /etc/gram/restore.sql.gz (written by deploy/oracle-free.sh) fills a new, empty database.
 set -euo pipefail
 
 GRAM_DIR="${GRAM_DIR:-/opt/gram}"
@@ -126,6 +127,22 @@ cat > /etc/logrotate.d/gram <<'ROTATE'
   notifempty
 }
 ROTATE
+
+# A new server for an existing bot: deploy/oracle-free.sh copies the newest off-server backup
+# here. It goes into the database before the first start, and only into an empty one.
+RESTORE=/etc/gram/restore.sql.gz
+if [[ -f "$RESTORE" ]]; then
+  say 'Database: restoring the latest backup'
+  . deploy/lib.sh
+  compose up -d --wait postgres
+  if database_is_empty; then
+    restore_database "$RESTORE"
+    echo 'Restored: tickets and messages are back as of that backup.'
+  else
+    echo 'This database already has data; the backup was not applied.'
+  fi
+  rm -f "$RESTORE"
+fi
 
 say 'Building and starting (the first build on a small server takes 10-20 minutes)'
 bash deploy/up.sh

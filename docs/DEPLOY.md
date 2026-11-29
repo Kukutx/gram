@@ -40,7 +40,7 @@ Oracle Cloud 的 Always Free 资源不限期免费，公网 IP 不另收费。�
 
 **装好以后基本不用管**（Oracle 和 GCP 一样）：
 
-- **自动更新**：服务器每天凌晨（服务器时间 4 点多）检查代码有没有更新，有就自动安装。新版本没通过启动和自检，会自动退回原来的版本。不管成功还是退回，都会在 Telegram 里通知管理员。不想自动更新，就在 `/opt/gram/.env` 里加 `AUTO_UPDATE=false`。
+- **自动更新**：服务器每天凌晨（服务器时间 4 点多）检查代码有没有更新，有就自动安装。新版本带数据库迁移时，先停下 Bot 和 Worker 把数据库存一份（`deploy/backups/pre-update.sql.gz`，这几分钟里的新消息由 Telegram 暂存，启动后照常处理）。新版本没通过迁移、启动或自检，会把这份数据库放回去，再退回原来的版本。不管成功还是退回，都会在 Telegram 里通知管理员。不想自动更新，就在 `/opt/gram/.env` 里加 `AUTO_UPDATE=false`。
 - **主动提醒**：消息发不出去、发送卡住、后台进程停止、备份失败时，机器人会在 Telegram 里提醒管理员；恢复后再说一声。同一个问题不会反复提醒。发送进程卡住时会自动重启。
 - **系统安全更新**每天自动安装；需要重启时在早上 5:30（服务器时间）自动重启，机器人随后自己恢复。
 - **重新运行同一条命令**会立刻更新，中间什么都不问，沿用服务器上的 Token 和管理员。要换 Token，在命令前加 `GRAM_CHANGE_TOKEN=1`。
@@ -52,10 +52,10 @@ Oracle Cloud 的 Always Free 资源不限期免费，公网 IP 不另收费。�
 需要注意：
 
 - **没有空闲机器**：Oracle 热门区域常提示 "Out of host capacity"。过一两个小时再运行同一条命令即可。
-- **闲置回收**：Oracle 可能回收 7 天内 CPU、网络、内存使用率都低于 20% 的免费机器（免费试用账号；升级为 Pay As You Go 的账号不回收），客服机器人通常就是这种状态。所以脚本会建一个私有存储桶 `gram-backups`（Always Free 对象存储，20 GB），每天的备份除了留在服务器上，还会上传一份（按日期命名 `gram-day-01` … `gram-day-31`，滚动保留一个月）。机器被回收后，重新运行脚本，再按下面的方法恢复最近的备份即可。想彻底避免回收，可以把账号升级为 Pay As You Go：Always Free 资源升级后照样免费，但账号从此可以产生费用，个人试用一般不必升级。
-- **从存储桶恢复**：在控制台 Storage → Buckets → `gram-backups` 下载最新的 `gram-day-XX.sql.gz`，上传到服务器（Cloud Shell 里 `scp -i ~/.ssh/gram_oci 文件 ubuntu@服务器IP:`），然后在服务器上运行：`gunzip -c gram-day-XX.sql.gz | sudo docker compose --env-file /opt/gram/.env -f /opt/gram/deploy/compose.yaml exec -T postgres psql -U bot -d grammy_bot`。
+- **闲置回收**：Oracle 可能回收 7 天内 CPU、网络、内存使用率都低于 20% 的免费机器（免费试用账号；升级为 Pay As You Go 的账号不回收），客服机器人通常就是这种状态。所以脚本会建一个私有存储桶 `gram-backups`（Always Free 对象存储，20 GB），每天的备份除了留在服务器上，还会上传一份（按日期命名 `gram-day-01` … `gram-day-31`，滚动保留一个月）。机器被回收或删除后，重新运行脚本即可：新机器在第一次启动前会自动恢复存储桶里最新的一份备份。想彻底避免回收，可以把账号升级为 Pay As You Go：Always Free 资源升级后照样免费，但账号从此可以产生费用，个人试用一般不必升级。
+- **从存储桶恢复**：新服务器自动恢复（只恢复到空数据库，已有数据的服务器不会被覆盖）。要在现有服务器上恢复某一天的备份：在控制台 Storage → Buckets → `gram-backups` 下载 `gram-day-XX.sql.gz`，上传到服务器（Cloud Shell 里 `scp -i ~/.ssh/gram_oci 文件 ubuntu@服务器IP:`），然后在服务器上运行 `cd /opt/gram && sudo bash -c '. deploy/lib.sh && restore_database ~ubuntu/gram-day-XX.sql.gz && bash deploy/up.sh'`。
 - **两个项目共用免费额度**：A1 一共 2 核 12 GB，可以拆成两台。给这个机器人用一半：`GRAM_OCPUS=1 GRAM_MEMORY_GB=6 bash <(curl -fsSL …/oracle-free.sh)`，另一半留给别的项目。
-- **钥匙**：SSH 钥匙只在主区域的 Cloud Shell 里保存。Cloud Shell 半年不用会被清空，到时在控制台删除 `gram-bot` 再运行脚本即可（数据库会一起删除，先用 `deploy/backup.sh` 备份）。
+- **钥匙**：SSH 钥匙保存在主区域 Cloud Shell 的 `~/.ssh/gram_oci`，并在存储桶 `gram-backups` 的 `ssh/` 下另存一份。Cloud Shell 六个月不用会通知、再过 60 天清空主目录；之后再运行脚本，会先从存储桶取回钥匙。万一还是连不上服务器，在控制台终止 `gram-bot` 再运行脚本：新服务器会恢复最近一次的每日备份。
 - 2026 年 6 月起 A1 免费额度为 2 核、12 GB；`GRAM_OCPUS` / `GRAM_MEMORY_GB` 调大会超出免费额度。
 
 ## GCP 免费服务器一键部署
@@ -137,13 +137,13 @@ bash deploy/backup.sh                 # 写入 deploy/backups/，默认保留最
 # 15 3 * * * cd /srv/gram && bash deploy/backup.sh
 ```
 
-恢复（会覆盖当前数据，先停 Worker，避免把恢复出的待发消息重复发送）：
+恢复会整个替换当前数据库。`restore_database` 先停 Bot 和 Worker，在一个事务里清空并导入，失败时数据库保持原样；之后用 `up.sh` 重新启动：
 
 ```bash
-docker compose --env-file .env -f deploy/compose.yaml stop worker
-gunzip -c deploy/backups/<文件>.sql.gz | docker compose --env-file .env -f deploy/compose.yaml exec -T postgres psql -U bot -d grammy_bot
-docker compose --env-file .env -f deploy/compose.yaml start worker
+. deploy/lib.sh && restore_database deploy/backups/<文件>.sql.gz && bash deploy/up.sh
 ```
+
+备份之后才发出的消息，恢复后可能再发一次。
 
 备份要再复制到服务器以外的地方。恢复后，先重新执行备份时间点之后用户提出的删除请求（见 [OPERATIONS.md](OPERATIONS.md)）。
 

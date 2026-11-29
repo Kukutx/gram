@@ -1,6 +1,6 @@
 # 交接说明（给接手的人和 AI 会话）
 
-先读这一页，再读 [README.md](README.md)、[docs/DEPLOY.md](docs/DEPLOY.md)、[docs/OPERATIONS.md](docs/OPERATIONS.md) 和 [CHANGELOG.md](CHANGELOG.md)。最后更新：2026-11-20。
+先读这一页，再读 [README.md](README.md)、[docs/DEPLOY.md](docs/DEPLOY.md)、[docs/OPERATIONS.md](docs/OPERATIONS.md) 和 [CHANGELOG.md](CHANGELOG.md)。最后更新：2026-11-29。
 
 ## 这是什么
 
@@ -38,6 +38,7 @@ GRAM_OCPUS=1 GRAM_MEMORY_GB=6 bash <(curl -fsSL https://raw.githubusercontent.co
 
 - 云端容器连不上 Oracle（代理拦截），服务器只能通过 Cloud Shell 或自动更新来改。
 - 真机测试的办法：经主人同意，用 computer use 操作主人电脑上的 Telegram Desktop。管理员就是主人自己的账号，所以给自己的工单回复要用 `/reply <编号> <内容>`（直接回复通知会被当成用户追问）。
+- 数据库恢复：`deploy/lib.sh` 的 `restore_database` 是唯一的恢复入口（单个事务）。自动更新带迁移时会先存 `deploy/backups/pre-update.sql.gz`，失败自动放回；Oracle 新服务器会自动导入存储桶 `gram-backups` 里最新的备份，SSH 钥匙也在那个桶的 `ssh/` 下。
 - 系统自动发的状态通知存成 `authorId = 0` 的消息（`SYSTEM_AUTHOR`），统计和列表里不算对话。
 
 ## 依赖和后续
