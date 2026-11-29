@@ -208,13 +208,27 @@ suite('one-command install scripts', () => {
     expect(up.indexOf('compose up -d --wait postgres')).toBeLessThan(up.indexOf('applied_migrations'));
   });
 
+  it('rejects a VM name that cannot be used in bucket and key file names', () => {
+    const run = (vm: string) =>
+      spawnSync('bash', [join(deployDir, 'oracle-free.sh')], {
+        env: { ...process.env, GRAM_VM: vm, HOME: tmpdir() },
+        encoding: 'utf8',
+        input: '',
+      });
+    for (const vm of ['my bot', 'bot/1', '-bot', 'x'.repeat(42)]) {
+      const result = run(vm);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('GRAM_VM=');
+    }
+  });
+
   it('keeps the SSH key and the newest backup reachable from a new Cloud Shell or server', () => {
     const script = read('oracle-free.sh');
     // The key is fetched from the bucket before a new one would be generated, then kept there.
     const fetch = script.indexOf('-bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY"');
     expect(fetch).toBeGreaterThan(0);
     expect(fetch).toBeLessThan(script.indexOf('ssh-keygen -q'));
-    expect(script).toMatch(/-bn "\$KEY_BUCKET" --name ssh\/gram_oci --file "\$KEY" --no-overwrite/);
+    expect(script).toMatch(/-bn "\$KEY_BUCKET" --name "ssh\/\$name" --file "\$file" --no-overwrite/);
     // The write-only backup link is for the backup bucket only, never the key bucket.
     expect(script).toMatch(/preauth-request create -ns "\$NS" -bn "\$BUCKET"/);
     expect(script).not.toMatch(/preauth-request create[^\n]*KEY_BUCKET/);
