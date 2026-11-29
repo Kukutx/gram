@@ -32,6 +32,7 @@ export function createRateLimiter(config: AppConfig, logger: Logger): RateLimite
   }
 
   const redis = new Redis(config.REDIS_URL, {
+    protocol: 2, // ioredis 6 defaults to RESP3; RESP2 works with every Redis version.
     lazyConnect: true,
     maxRetriesPerRequest: 1,
     connectTimeout: 1_500,

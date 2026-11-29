@@ -51,6 +51,7 @@ async function main(): Promise<void> {
 
   if (config.REDIS_URL) {
     const redis = new Redis(config.REDIS_URL, {
+      protocol: 2, // Same wire protocol as the bot's rate limiter.
       lazyConnect: true,
       connectTimeout: 4_000,
       maxRetriesPerRequest: 1,
