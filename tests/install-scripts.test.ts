@@ -3,10 +3,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const suite = process.platform === 'win32' ? describe.skip : describe;
 const read = (name: string) => readFileSync(new URL(`../deploy/${name}`, import.meta.url), 'utf8');
-const deployDir = new URL('../deploy/', import.meta.url).pathname;
+const deployDir = fileURLToPath(new URL('../deploy/', import.meta.url));
 const hasTools = ['git', 'flock'].every(
   (tool) => spawnSync('sh', ['-c', `command -v ${tool}`]).status === 0,
 );
@@ -21,7 +22,7 @@ suite('one-command install scripts', () => {
     'auto-update.sh',
     'lib.sh',
   ])('%s is valid bash', (name) => {
-    const result = spawnSync('bash', ['-n', new URL(`../deploy/${name}`, import.meta.url).pathname]);
+    const result = spawnSync('bash', ['-n', join(deployDir, name)]);
     expect(result.stderr.toString()).toBe('');
     expect(result.status).toBe(0);
   });
