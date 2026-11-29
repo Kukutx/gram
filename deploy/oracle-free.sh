@@ -182,6 +182,10 @@ done
 # Cloud Shell deletes a home directory (and this key with it) after months without use; the
 # copy in the bucket lets a later run still reach the server instead of needing a new one.
 mkdir -p "$HOME/.ssh"
+# A lost public half is rebuilt from the private key, never replaced by a new pair.
+if [[ -f "$KEY" && ! -f "$KEY.pub" ]]; then
+  ssh-keygen -y -f "$KEY" > "$KEY.pub" || { rm -f "$KEY.pub"; die "没能读取 $KEY。"; }
+fi
 if [[ ! -f "$KEY" ]]; then
   # A new key would not open the existing server, so one is made only once the bucket is known
   # to hold none. (An empty listing can come back as no output at all.)
@@ -201,8 +205,7 @@ if [[ ! -f "$KEY" ]]; then
   fi
 fi
 # Oracle Cloud Shell runs in FIPS mode, which rejects ed25519 keys; RSA works everywhere.
-[[ -f "$KEY" && -f "$KEY.pub" ]] || { rm -f "$KEY" "$KEY.pub" &&
-  ssh-keygen -q -t rsa -b 4096 -N '' -C gram -f "$KEY"; }
+[[ -f "$KEY" ]] || { rm -f "$KEY.pub" && ssh-keygen -q -t rsa -b 4096 -N '' -C gram -f "$KEY"; }
 # --no-overwrite fails when the copy is already there, which is fine; only a missing copy is an error.
 for name in gram_oci gram_oci.pub; do
   file="$KEY"; [[ "$name" == gram_oci.pub ]] && file="$KEY.pub"

@@ -232,6 +232,9 @@ suite('one-command install scripts', () => {
       /object list -ns "\$NS" -bn "\$KEY_BUCKET" --prefix ssh\/[^\n]*\)" \|\|\n\s+die/,
     );
     expect(script.indexOf('--prefix ssh/')).toBeLessThan(fetch);
+    // A private key whose public half went missing is kept; only the public half is rebuilt.
+    expect(script).toContain('ssh-keygen -y -f "$KEY" > "$KEY.pub"');
+    expect(script).toMatch(/\[\[ -f "\$KEY" \]\] \|\| \{ rm -f "\$KEY\.pub" && ssh-keygen -q/);
     expect(fetch).toBeGreaterThan(0);
     expect(fetch).toBeLessThan(script.indexOf('ssh-keygen -q'));
     expect(script).toMatch(/-bn "\$KEY_BUCKET" --name "ssh\/\$name" --file "\$file" --no-overwrite/);
