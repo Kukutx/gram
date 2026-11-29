@@ -183,15 +183,19 @@ done
 # copy in the bucket lets a later run still reach the server instead of needing a new one.
 mkdir -p "$HOME/.ssh"
 if [[ ! -f "$KEY" ]]; then
-  if oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY" >/dev/null 2>&1 &&
-    oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" >/dev/null 2>&1; then
-    chmod 600 "$KEY"
-    echo '已从存储桶取回服务器钥匙。'
-  else
-    rm -f "$KEY" "$KEY.pub"
-    # A new key would not open the existing server, so only make one when none is stored.
-    if oci os object head -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci >/dev/null 2>&1 ||
-      oci os object head -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub >/dev/null 2>&1; then
+  # A new key would not open the existing server, so one is made only once the bucket is known
+  # to hold none. (An empty listing can come back as no output at all.)
+  STORED="$(oci os object list -ns "$NS" -bn "$KEY_BUCKET" --prefix ssh/ --all 2>/dev/null)" ||
+    die "没能读取存储桶 $KEY_BUCKET。请稍后重新运行这条命令。"
+  [[ -z "$STORED" ]] || STORED="$(printf '%s' "$STORED" | json 'print(len(d.get("data") or []))' 2>/dev/null)" ||
+    die "没能读取存储桶 $KEY_BUCKET。请稍后重新运行这条命令。"
+  if [[ -n "$STORED" && "$STORED" != 0 ]]; then
+    if oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY" >/dev/null 2>&1 &&
+      oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" >/dev/null 2>&1; then
+      chmod 600 "$KEY"
+      echo '已从存储桶取回服务器钥匙。'
+    else
+      rm -f "$KEY" "$KEY.pub"
       die '存储桶里有服务器钥匙，但这次没能取回。请稍后重新运行这条命令。'
     fi
   fi

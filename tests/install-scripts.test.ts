@@ -226,6 +226,11 @@ suite('one-command install scripts', () => {
     const script = read('oracle-free.sh');
     // The key is fetched from the bucket before a new one would be generated, then kept there.
     const fetch = script.indexOf('-bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY"');
+    // A key is made only after the bucket was read and found empty; a failed read stops the run.
+    expect(script).toMatch(
+      /object list -ns "\$NS" -bn "\$KEY_BUCKET" --prefix ssh\/[^\n]*\)" \|\|\n\s+die/,
+    );
+    expect(script.indexOf('--prefix ssh/')).toBeLessThan(fetch);
     expect(fetch).toBeGreaterThan(0);
     expect(fetch).toBeLessThan(script.indexOf('ssh-keygen -q'));
     expect(script).toMatch(/-bn "\$KEY_BUCKET" --name "ssh\/\$name" --file "\$file" --no-overwrite/);
