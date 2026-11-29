@@ -32,6 +32,11 @@
   - `/status` 第一行显示正在运行的版本（提交号和日期，由 `deploy/up.sh` 写入镜像的 `APP_VERSION`）和已运行时长，可以确认自动更新是否生效。
 - 依赖：TypeScript 6.0、Vitest 5、Sentry 11（隐私设置改用 `dataCollection`，仍然什么都不收集）、`actions/upload-artifact` v7。Dependabot 把小版本更新合成一个 PR，Node 大版本（镜像和 `@types/node`）不再自动提。
 - 依赖（2026-11-29）：dotenv 18、pino 10、ioredis 6（固定 `protocol: 2`，与原来的 Redis 通信方式相同）、ESLint 10、Prettier 3.10，Node 24 镜像更新到新的安全补丁版本。代码无需其他改动。
+- 数据恢复（2026-11-29）：
+  - 自动更新带数据库迁移时，先停下 Bot 和 Worker 把数据库存一份；迁移、启动或自检失败时先放回这份数据库，再退回旧版本。以前失败的迁移会留下一半改动并让旧版本也启动不了（Prisma 的 P3009）。
+  - Oracle 换新服务器（原来的被回收或删除）时，一键部署脚本把存储桶里最新的每日备份交给新服务器，第一次启动前自动导入空数据库，不用再手动下载、上传、导入。
+  - 服务器 SSH 钥匙另存在私有存储桶 `gram-keys`（与备份桶分开，备份用的只写链接写不到它）。Cloud Shell 长期不用被清空后，重新运行脚本会自动取回钥匙，不必删掉服务器。
+  - `deploy/lib.sh` 新增 `dump_database` / `restore_database`（单个事务，失败不改动数据库），每日备份、更新前快照和恢复共用。
 - CI：修复 `pnpm audit` 报出的 Prisma 依赖 `effect` 漏洞（pnpm override）；两个集成测试不再受其他测试遗留的待发送消息影响。
 
 ### 通用部署与文档

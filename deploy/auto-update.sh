@@ -14,7 +14,8 @@ main() {
   set -uo pipefail
   # GRAM_DIR / GRAM_ETC / GRAM_LOCK_FILE exist for tests; servers use the defaults.
   local dir="${GRAM_DIR:-/opt/gram}" etc="${GRAM_ETC:-/etc/gram}" ref old new title repeat
-  local failed="$etc/failed-update" installer="$etc/install-next.sh"
+  local failed="$etc/failed-update" installer="$etc/install-next.sh" restored
+  local snapshot=deploy/backups/pre-update.sql.gz snapshot_commit=deploy/backups/pre-update.commit
   cd "$dir" || exit 1
   echo "== $(date -u +%FT%TZ)"
   . deploy/lib.sh
@@ -57,10 +58,17 @@ main() {
   repeat=''
   [[ "$(cat "$failed" 2>/dev/null)" == "$new" ]] && repeat=1
   echo "$new" > "$failed"
+  # When the new version had migrated the database (deploy/up.sh saved it just before), the
+  # old version needs that saved copy back: it cannot run on a migrated or half-migrated one.
+  restored=''
+  if [[ -f "$snapshot" && "$(cat "$snapshot_commit" 2>/dev/null)" == "$new" ]]; then
+    echo 'Putting back the database saved before the migration.'
+    restore_database "$snapshot" && rm -f "$snapshot_commit" && restored=1
+  fi
   if git checkout --quiet --force -B deploy "$old" && bash deploy/up.sh; then
     [[ -n "$repeat" ]] || notify_admins "$(pick \
-      "⚠️ 自动更新到 ${new:0:7} 没有成功，已自动退回原来的版本 ${old:0:7}，机器人正常运行。之后每天会再试；日志在服务器 /var/log/gram-update.log。" \
-      "⚠️ Updating to ${new:0:7} failed, so the bot went back to ${old:0:7} and is running. It retries daily; log: /var/log/gram-update.log on the server.")"
+      "⚠️ 自动更新到 ${new:0:7} 没有成功，已自动退回原来的版本 ${old:0:7}${restored:+（数据库也恢复到了更新前）}，机器人正常运行。之后每天会再试；日志在服务器 /var/log/gram-update.log。" \
+      "⚠️ Updating to ${new:0:7} failed, so the bot went back to ${old:0:7}${restored:+ (and the database to how it was before)} and is running. It retries daily; log: /var/log/gram-update.log on the server.")"
   else
     notify_admins "$(pick \
       "🚨 自动更新失败，退回原版本也没有成功，机器人可能已停止。请在 Cloud Shell 重新运行部署命令，或查看服务器 /var/log/gram-update.log。" \

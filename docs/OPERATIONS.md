@@ -48,7 +48,8 @@ Bot 和 Worker 两个进程都要一直运行。Worker 停了，用户提交的�
 
 ## 发布与回滚
 
-- 顺序永远是：迁移 → Bot → Worker。迁移只向前兼容，回滚时只回滚镜像，不回滚数据库。
+- 顺序永远是：迁移 → Bot → Worker。迁移要向前兼容。
+- Prisma 的迁移不在事务里执行，失败的迁移会留下一半改动，并让之后每次 `migrate deploy` 都报 P3009，旧版本也启动不了。所以自带数据库的部署（`deploy/up.sh`）在有新迁移时先停 Bot 和 Worker、把数据库存到 `deploy/backups/pre-update.sql.gz`；自动更新失败时先放回这份数据库，再退回旧版本。手动运行 `up.sh` 失败时，先用 `. deploy/lib.sh && restore_database deploy/backups/pre-update.sql.gz` 放回数据库，再切回原来的提交运行 `bash deploy/up.sh`（直接 `compose start bot worker` 可能启动的是已经换上的新镜像）。
 - Compose：`bash deploy/up.sh`。GCP：`scripts/gcp/deploy.sh`，失败时会自动恢复上一版配置，详见 [GCP_DEPLOY.md](GCP_DEPLOY.md)。
 - 同一个 Token 只能有一个 polling 进程。出现 409 Conflict 时，检查是否还有旧进程，或者是否已注册了 webhook。
 

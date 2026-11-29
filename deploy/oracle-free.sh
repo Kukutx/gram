@@ -19,9 +19,20 @@ RAW="https://raw.githubusercontent.com/Kukutx/gram/$REF/deploy"
 OCPUS="${GRAM_OCPUS:-2}"
 MEMORY_GB="${GRAM_MEMORY_GB:-12}"
 KEY="$HOME/.ssh/gram_oci"
-
+# Private buckets: backups (the server uploads to it through a write-only link) and, separately,
+# the SSH key (nothing but this Cloud Shell user can write there). Named after the VM, so a
+# second bot in the same account gets its own; the default VM keeps the original names.
+# The SSH key file follows the same rule, so each VM keeps its own key.
 say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
+# Checked up front: the name also goes into bucket and key file names.
+[[ "$VM" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$ ]] ||
+  die "GRAM_VM=$VM 只能用字母、数字、- 和 _（最多 41 个字符），例如 gram-bot2。"
+if [[ "$VM" == gram-bot ]]; then
+  BUCKET=gram-backups KEY_BUCKET=gram-keys
+else
+  BUCKET="gram-$VM-backups" KEY_BUCKET="gram-$VM-keys" KEY="$HOME/.ssh/gram-${VM}_oci"
+fi
 if [[ -n "${GRAM_TIME_ZONE:-}" ]]; then # checked up front so a typo fails before anything is created
   [[ "$GRAM_TIME_ZONE" =~ ^[A-Za-z][A-Za-z0-9_+/-]*$ &&
     ( ! -d /usr/share/zoneinfo || -f "/usr/share/zoneinfo/$GRAM_TIME_ZONE" ) ]] ||
@@ -159,9 +170,49 @@ fi
 
 # ── 4. Always Free server ──────────────────────────────────────────────────────
 say '4/6 免费服务器'
+# Private buckets (Always Free Object Storage) keep what must outlive the server and this
+# Cloud Shell: the daily database backups and a copy of the server's SSH key.
+NS="$(oci os ns get -c "$TENANCY" 2>/dev/null | json 'print(d["data"])' 2>/dev/null || true)"
+[[ -n "$NS" ]] || die '没能读取对象存储信息。请稍后重新运行这条命令。'
+for bucket in "$BUCKET" "$KEY_BUCKET"; do
+  oci os bucket get -ns "$NS" -bn "$bucket" >/dev/null 2>&1 ||
+    oci os bucket create -ns "$NS" -c "$TENANCY" --name "$bucket" >/dev/null ||
+    die "没能创建存储桶 $bucket。请稍后重新运行这条命令。"
+done
+# Cloud Shell deletes a home directory (and this key with it) after months without use; the
+# copy in the bucket lets a later run still reach the server instead of needing a new one.
+mkdir -p "$HOME/.ssh"
+# A lost public half is rebuilt from the private key, never replaced by a new pair.
+if [[ -f "$KEY" && ! -f "$KEY.pub" ]]; then
+  ssh-keygen -y -f "$KEY" > "$KEY.pub" || { rm -f "$KEY.pub"; die "没能读取 $KEY。"; }
+fi
+if [[ ! -f "$KEY" ]]; then
+  # A new key would not open the existing server, so one is made only once the bucket is known
+  # to hold none. (An empty listing can come back as no output at all.)
+  STORED="$(oci os object list -ns "$NS" -bn "$KEY_BUCKET" --prefix ssh/ --all 2>/dev/null)" ||
+    die "没能读取存储桶 $KEY_BUCKET。请稍后重新运行这条命令。"
+  [[ -z "$STORED" ]] || STORED="$(printf '%s' "$STORED" | json 'print(len(d.get("data") or []))' 2>/dev/null)" ||
+    die "没能读取存储桶 $KEY_BUCKET。请稍后重新运行这条命令。"
+  if [[ -n "$STORED" && "$STORED" != 0 ]]; then
+    if oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci --file "$KEY" >/dev/null 2>&1 &&
+      oci os object get -ns "$NS" -bn "$KEY_BUCKET" --name ssh/gram_oci.pub --file "$KEY.pub" >/dev/null 2>&1; then
+      chmod 600 "$KEY"
+      echo '已从存储桶取回服务器钥匙。'
+    else
+      rm -f "$KEY" "$KEY.pub"
+      die '存储桶里有服务器钥匙，但这次没能取回。请稍后重新运行这条命令。'
+    fi
+  fi
+fi
 # Oracle Cloud Shell runs in FIPS mode, which rejects ed25519 keys; RSA works everywhere.
-[[ -f "$KEY" && -f "$KEY.pub" ]] || { mkdir -p "$HOME/.ssh" && rm -f "$KEY" "$KEY.pub" &&
-  ssh-keygen -q -t rsa -b 4096 -N '' -C gram -f "$KEY"; }
+[[ -f "$KEY" ]] || { rm -f "$KEY.pub" && ssh-keygen -q -t rsa -b 4096 -N '' -C gram -f "$KEY"; }
+# --no-overwrite fails when the copy is already there, which is fine; only a missing copy is an error.
+for name in gram_oci gram_oci.pub; do
+  file="$KEY"; [[ "$name" == gram_oci.pub ]] && file="$KEY.pub"
+  oci os object put -ns "$NS" -bn "$KEY_BUCKET" --name "ssh/$name" --file "$file" --no-overwrite >/dev/null 2>&1 ||
+    oci os object head -ns "$NS" -bn "$KEY_BUCKET" --name "ssh/$name" >/dev/null 2>&1 ||
+    die "没能把服务器钥匙存进存储桶 $KEY_BUCKET。请稍后重新运行这条命令。"
+done
 latest_ubuntu() { # latest_ubuntu SHAPE: newest Ubuntu 24.04 image for that shape (Arm or x86)
   oci compute image list -c "$TENANCY" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 \
     --shape "$1" --sort-by TIMECREATED --sort-order DESC --all 2>/dev/null |
@@ -235,7 +286,7 @@ ssh_vm() {
 echo '等待服务器启动...'
 for _ in $(seq 1 30); do ssh_vm true >/dev/null 2>&1 && break; sleep 10; done
 ssh_vm true >/dev/null || die "连不上服务器。稍后重新运行这条命令即可（会接着做）。
-如果是换了 Cloud Shell 导致钥匙丢失，需要在控制台删除 $VM 后重新运行。"
+如果一直连不上（比如服务器钥匙丢了），在控制台终止 $VM 后重新运行：新服务器会自动恢复最近一次的每日备份。"
 
 # ── 5. Install ─────────────────────────────────────────────────────────────────
 say '5/6 安装并启动（首次大约 10-20 分钟，请保持这个窗口打开）'
@@ -249,26 +300,36 @@ if [[ -z "$ZONE_SETTING" ]] && ! ssh_vm 'sudo grep -q "^TIME_ZONE=" /opt/gram/.e
   ZONE_SETTING="$(region_time_zone "${HOME_REGION:-}")"
 fi
 [[ -n "$ZONE_SETTING" ]] && SETTINGS+="TIME_ZONE=$ZONE_SETTING\n"
-# Off-server backups: a private bucket (Always Free Object Storage) and a write-only link that
-# the server's daily backup uploads to. A reclaimed or broken server then loses no data.
+# Off-server backups: a write-only link to the bucket that the server's daily backup uploads to.
+# A reclaimed or broken server then loses no data: a new one starts from the newest copy below.
 # The link is shown only once, so it is (re)created only when the server does not have it yet.
 if ! ssh_vm 'sudo grep -q "^BACKUP_UPLOAD_URL=" /opt/gram/.env' 2>/dev/null; then
-  NS="$(oci os ns get -c "$TENANCY" 2>/dev/null | json 'print(d["data"])' 2>/dev/null || true)"
-  if [[ -n "$NS" ]]; then
-    oci os bucket get -ns "$NS" -bn gram-backups >/dev/null 2>&1 ||
-      oci os bucket create -ns "$NS" -c "$TENANCY" --name gram-backups >/dev/null 2>&1 || true
-    for par in $(oci os preauth-request list -ns "$NS" -bn gram-backups --all 2>/dev/null |
-      json 'print(" ".join(p["id"] for p in d.get("data",[]) if p["name"]=="gram-backup-upload"))' 2>/dev/null); do
-      oci os preauth-request delete -ns "$NS" -bn gram-backups --par-id "$par" --force >/dev/null 2>&1 || true
-    done
-    UPLOAD="$(oci os preauth-request create -ns "$NS" -bn gram-backups --name gram-backup-upload \
-      --access-type AnyObjectWrite --time-expires "$(date -u -d '+10 years' +%Y-%m-%dT00:00:00Z)" 2>/dev/null |
-      json 'p=d["data"]; print(p.get("full-path") or "https://objectstorage.'"${OCI_CLI_REGION:-${OCI_REGION:-}}"'.oraclecloud.com"+p["access-uri"])' 2>/dev/null || true)"
-    if [[ "$UPLOAD" == https://* ]]; then
-      SETTINGS+="BACKUP_UPLOAD_URL=$UPLOAD\n"
-      echo '每日备份会另外保存一份到 Oracle 存储桶 gram-backups。'
-    fi
+  for par in $(oci os preauth-request list -ns "$NS" -bn "$BUCKET" --all 2>/dev/null |
+    json 'print(" ".join(p["id"] for p in d.get("data",[]) if p["name"]=="gram-backup-upload"))' 2>/dev/null); do
+    oci os preauth-request delete -ns "$NS" -bn "$BUCKET" --par-id "$par" --force >/dev/null 2>&1 || true
+  done
+  UPLOAD="$(oci os preauth-request create -ns "$NS" -bn "$BUCKET" --name gram-backup-upload \
+    --access-type AnyObjectWrite --time-expires "$(date -u -d '+10 years' +%Y-%m-%dT00:00:00Z)" 2>/dev/null |
+    json 'p=d["data"]; print(p.get("full-path") or "https://objectstorage.'"${OCI_CLI_REGION:-${OCI_REGION:-}}"'.oraclecloud.com"+p["access-uri"])' 2>/dev/null || true)"
+  if [[ "$UPLOAD" == https://* ]]; then
+    SETTINGS+="BACKUP_UPLOAD_URL=$UPLOAD\n"
+    echo "每日备份会另外保存一份到 Oracle 存储桶 $BUCKET。"
   fi
+fi
+# A server without the bot installed yet, for a bot that already has backups (the old server
+# was lost or replaced): hand it the newest one, which server-install.sh loads into the new,
+# empty database before the first start.
+if ! ssh_vm 'sudo test -f /opt/gram/.env' 2>/dev/null; then
+  LATEST="$(oci os object list -ns "$NS" -bn "$BUCKET" --prefix gram-day- --fields name,timeCreated,timeModified --all 2>/dev/null |
+    json 'o=d.get("data",[]); print(max(o, key=lambda x: x.get("time-modified") or x.get("time-created") or "")["name"] if o else "")' 2>/dev/null || true)"
+  RESTORE_FILE="$(mktemp)"
+  if [[ -n "$LATEST" ]] &&
+    oci os object get -ns "$NS" -bn "$BUCKET" --name "$LATEST" --file "$RESTORE_FILE" >/dev/null 2>&1 &&
+    gzip -t "$RESTORE_FILE" 2>/dev/null &&
+    ssh_vm 'sudo install -d -m 700 /etc/gram && sudo tee /etc/gram/restore.sql.gz >/dev/null && sudo chmod 600 /etc/gram/restore.sql.gz' < "$RESTORE_FILE"; then
+    echo "找到之前的备份（$LATEST），新服务器会先恢复它，工单和消息都会保留。"
+  fi
+  rm -f "$RESTORE_FILE"
 fi
 printf '%b' "$SETTINGS" |
   ssh_vm 'sudo install -d -m 700 /etc/gram && sudo tee -a /etc/gram/env.install >/dev/null && sudo chmod 600 /etc/gram/env.install'
