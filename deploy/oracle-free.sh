@@ -26,7 +26,7 @@ KEY="$HOME/.ssh/gram_oci"
 if [[ "$VM" == gram-bot ]]; then
   BUCKET=gram-backups KEY_BUCKET=gram-keys
 else
-  BUCKET="$VM-backups" KEY_BUCKET="$VM-keys" KEY="$HOME/.ssh/${VM}_oci"
+  BUCKET="gram-$VM-backups" KEY_BUCKET="gram-$VM-keys" KEY="$HOME/.ssh/gram-${VM}_oci"
 fi
 
 say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
