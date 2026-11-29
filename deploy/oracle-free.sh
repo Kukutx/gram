@@ -22,7 +22,12 @@ KEY="$HOME/.ssh/gram_oci"
 # Private buckets: backups (the server uploads to it through a write-only link) and, separately,
 # the SSH key (nothing but this Cloud Shell user can write there). Named after the VM, so a
 # second bot in the same account gets its own; the default VM keeps the original names.
-if [[ "$VM" == gram-bot ]]; then BUCKET=gram-backups KEY_BUCKET=gram-keys; else BUCKET="$VM-backups" KEY_BUCKET="$VM-keys"; fi
+# The SSH key file follows the same rule, so each VM keeps its own key.
+if [[ "$VM" == gram-bot ]]; then
+  BUCKET=gram-backups KEY_BUCKET=gram-keys
+else
+  BUCKET="$VM-backups" KEY_BUCKET="$VM-keys" KEY="$HOME/.ssh/${VM}_oci"
+fi
 
 say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
