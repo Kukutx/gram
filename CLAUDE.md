@@ -1,6 +1,6 @@
 # 交接说明（给接手的人和 AI 会话）
 
-先读这一页，再读 [README.md](README.md)、[docs/DEPLOY.md](docs/DEPLOY.md)、[docs/OPERATIONS.md](docs/OPERATIONS.md) 和 [CHANGELOG.md](CHANGELOG.md)。最后更新：2026-11-29。
+先读这一页，再读 [README.md](README.md)、[docs/DEPLOY.md](docs/DEPLOY.md)、[docs/OPERATIONS.md](docs/OPERATIONS.md) 和 [CHANGELOG.md](CHANGELOG.md)。最后更新：2026-12-02。
 
 ## 这是什么
 
@@ -44,4 +44,4 @@ GRAM_OCPUS=1 GRAM_MEMORY_GB=6 bash <(curl -fsSL https://raw.githubusercontent.co
 ## 依赖和后续
 
 - Node 保持在 24 LTS（Docker 镜像和 `@types/node` 一起）；Dependabot 已设置为不自动提 Node 大版本，要升级时两处一起改并完整测试。小版本更新会合并成一个 PR。
-- 计划搬进 "Viper" 单仓库；本仓库目前是备份。
+- 2026-12-02 决定**不搬进** Viper 单仓库（Kukutx/Viper），继续独立：服务器每晚从本仓库的 `develop` 自动更新，搬过去要先改部署脚本、迁移服务器上的数据，风险大于收益。以后真要搬，先改 `deploy/` 让服务器跟新仓库走，再搬代码。
